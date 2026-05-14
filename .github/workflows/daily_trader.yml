@@ -1,0 +1,55 @@
+name: Daily paper trader (Model I — crypto top-N + overlay)
+
+on:
+  schedule:
+    # 14:40 UTC daily — crypto trades 24/7 so cron timing matters less
+    # Pick mid-day so we capture both US morning + late Asia overlap signals
+    - cron: '40 14 * * *'
+  workflow_dispatch:
+    inputs:
+      force_rebalance:
+        description: "Force a rebalance regardless of schedule"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+      dry_run:
+        description: "Dry run (no Alpaca submission)"
+        required: false
+        default: "false"
+        type: choice
+        options: ["false", "true"]
+
+jobs:
+  trade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - run: pip install -r requirements.txt
+      - name: Run crypto paper trader
+        env:
+          ALPACA_API_KEY:    ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          SUBMIT_ORDERS:     "true"
+          TOP_N:             "3"
+          REBALANCE_DAYS:    "7"
+          VOL_TARGET_ANN:    "0.40"
+          LEVERAGE_CAP:      "2.0"
+        run: |
+          ARGS=""
+          if [[ "${{ github.event.inputs.force_rebalance }}" == "true" ]]; then ARGS="$ARGS --force-rebalance"; fi
+          if [[ "${{ github.event.inputs.dry_run }}" == "true" ]]; then ARGS="$ARGS --dry-run"; fi
+          python paper_trader.py $ARGS
+      - name: Commit logs
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add logs/
+          if git diff --staged --quiet; then echo "no log changes"; else git commit -m "logs: $(date -u +'%Y-%m-%d %H:%M:%S UTC')"; git push; fi
